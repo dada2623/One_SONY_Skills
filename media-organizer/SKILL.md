@@ -41,7 +41,9 @@ ssh -o BatchMode=yes sandy-nas-fnos 'aliyunpan ls "/Film and TV (aDrive)"'
 - **待看只经阿里云盘中转**。SandY → 租房直传会因家宽上传量过大触发运营商风控，不用跨站 rsync 代替中转。
 - `Downloads` 与 Transmission 任务永久保留：不删、不移、不改名。从下载目录转出时只复制，归档清理不碰做种源。
 - 删除前列出目标路径与计划，先预演并取得用户确认；目标必须存在，保留副本的普通文件总字节与文件数必须一致。删除命令须检查 `$NAME` 非空，并核对完整目标路径。
-- 大文件传输前查本地剩余空间和云盘配额；长任务放后台并定期读取日志，汇报进度、速度及秒传或实传结果。
+- 大文件传输前查本地剩余空间和云盘配额。拷贝与校验一律 `setsid nohup` 挂后台并写日志（见「后台任务与内容校验」），前台只负责启动、读进度、判定结果。
+- **归档校验用 md5（内容级）**，字节数与文件数只作快速预检，不作为最终依据。
+- **出结果再删，绝不边传边删**：后台任务 `EXIT=0` 且 md5 清单一致之前，不删任何源端或中间副本。
 - **夜间备份窗口 00:00–04:00 必须避让**：FnOS「备份」任务 `aDrive_to_fnOS` 每天 00:00 启动、最长跑 4 小时，会把云盘内容拉进租房待看目录；撞上它可能被判定「目标写入失败」并**删掉已落地的文件**。写待看目录或改动云盘内容的动作，一律先按「转待看工作流 · 与夜间自动备份任务的排队约束」判定。
 - **备份任务只有用户能在 GUI 里关**：agent 只负责提醒和等待，不自行修改该任务的配置。
 - 不改 `devices.md`、Transmission 或飞牛配置。
@@ -141,6 +143,61 @@ FnOS「备份」应用里有一个任务 `aDrive_to_fnOS`：**每天 00:00 启�
 
 第 1–2 步可以写成一个 `eta_overlaps_nightly_window()` 的小函数复用，但规则必须留在正文，不能只指向脚本。
 
+## 后台任务与内容校验
+
+大文件（单部影片、整季）的拷贝与校验一律挂后台、写日志；前台只负责启动、读进度、判定结果。
+
+### 后台执行（setsid + nohup）
+
+分两步，避免引号与路径空格的问题：先把命令写成远端脚本，再用 `setsid nohup` 拉起。
+
+```bash
+# 1) 写脚本：变量在本地展开，路径带空格也不会散
+ssh -o BatchMode=yes sandy-nas-fnos 'cat > /tmp/mo-archive.sh' <<EOF
+rsync -rlt --no-perms --no-owner --no-group --info=progress2 "$SRC" "$DST/"
+rc=\$?
+echo "EXIT=\$rc"
+exit \$rc
+EOF
+
+# 2) 挂后台并写日志，返回 log 路径与 pid（断开 SSH 不影响任务）
+ssh -o BatchMode=yes sandy-nas-fnos 'mkdir -p ~/.media-organizer/logs; LOG=~/.media-organizer/logs/archive-$(date +%Y%m%d-%H%M%S).log; setsid nohup bash /tmp/mo-archive.sh >"$LOG" 2>&1 </dev/null & echo "log=$LOG pid=$!"'
+
+# 3) 看进度
+ssh -o BatchMode=yes sandy-nas-fnos 'tail -3 ~/.media-organizer/logs/archive-*.log'
+```
+
+日志目录在各 NAS 的 `~/.media-organizer/logs/`。脚本末尾必须写 `rc=$?; echo "EXIT=$rc"`，否则失败无法判定。
+
+### md5 内容校验（归档标准）
+
+字节数和文件数只做预检，归档以 md5 清单为准：
+
+```bash
+md5man() {   # 远端目录 → md5 清单（相对路径 + md5，按路径排序）
+  local host="$1" path="$2" q
+  q=$(printf '%q' "$path")
+  ssh -o BatchMode=yes "$host" "cd $q && find . -type f -print0 | sort -z | xargs -0 md5sum"
+}
+
+md5man sandy-nas-fnos "$SRC" /tmp/src.md5
+md5man sandy-nas-fnos "$DST/$NAME" /tmp/dst.md5
+diff /tmp/src.md5 /tmp/dst.md5 && echo "MD5 一致"
+```
+
+- 清单是相对路径，两边目录结构必须一致；`diff` 无输出才算一致。
+- 大目录（>20GB）的 md5 同样放后台（本地后台任务，或用上面的远端脚本写法），完成后 `diff`。
+- 归档必须 md5 一致；待看流程的本地拷贝时间允许时也建议加验。
+
+### 删除纪律
+
+出结果再删，绝不边传边删。删除任一副本前，四项缺一不可：
+
+1. 后台任务日志最后一行是 `EXIT=0`；
+2. md5 清单 `diff` 为空；
+3. 文件数一致；
+4. 目标路径存在且已打印核对（`$NAME` 非空）。
+
 ## 整理归档工作流
 
 顺序固定：SandY 待看备份搬到 TrueNAS → 校验 → 删阿里云盘副本 → 删租房副本。前一步验证通过才做下一步。
@@ -157,29 +214,51 @@ FnOS「备份」应用里有一个任务 `aDrive_to_fnOS`：**每天 00:00 启�
 
 ### 2. SandY 待看备份 → TrueNAS
 
-跨文件系统先拷后删；不要直接移动。
+跨文件系统先拷后删，不直接移动；拷贝和 md5 校验都挂后台，出结果再删。
 
 ```bash
 NAME="Some.Show.S01.1080p"
 SRC="/vol2/1000/Backup/Film and TV (aDrive)/$NAME"
 DST="/vol02/1000-0-8eb8a616/Film and TV"
 CLOUD="/Film and TV (aDrive)/$NAME"
+```
 
-# 预演与拷贝
-ssh -o BatchMode=yes sandy-nas-fnos "rsync -rltn --no-perms --no-owner --no-group --itemize-changes \"$SRC/\" \"$DST/$NAME/\""
-ssh -o BatchMode=yes sandy-nas-fnos "rsync -rlt --no-perms --no-owner --no-group --info=progress2 \"$SRC\" \"$DST/\""
+**1) 预演**：只列差异，不写盘。输出应为空，或只剩目录级 `.d..t`：
 
-# 拷贝后复查：应无真实文件差异
+```bash
 ssh -o BatchMode=yes sandy-nas-fnos "rsync -rltn --no-perms --no-owner --no-group --itemize-changes \"$SRC/\" \"$DST/$NAME/\""
 ```
 
-按「完成标准」核对源与目标的普通文件总字节、文件数。校验一致且无真实文件差异后，才删除 SandY 待看备份，并确认该路径已不存在：
+**2) 后台拷贝**（写法见「后台任务与内容校验」）：
+
+```bash
+ssh -o BatchMode=yes sandy-nas-fnos 'cat > /tmp/mo-archive.sh' <<EOF
+rsync -rlt --no-perms --no-owner --no-group --info=progress2 "$SRC" "$DST/"
+rc=\$?
+echo "EXIT=\$rc"
+exit \$rc
+EOF
+
+ssh -o BatchMode=yes sandy-nas-fnos 'mkdir -p ~/.media-organizer/logs; LOG=~/.media-organizer/logs/archive-$(date +%Y%m%d-%H%M%S).log; setsid nohup bash /tmp/mo-archive.sh >"$LOG" 2>&1 </dev/null & echo "log=$LOG pid=$!"'
+```
+
+**3) 等 `EXIT=0` 后做 md5 内容校验**（不是只比字节数）：
+
+```bash
+md5man sandy-nas-fnos "$SRC" /tmp/src.md5
+md5man sandy-nas-fnos "$DST/$NAME" /tmp/dst.md5
+diff /tmp/src.md5 /tmp/dst.md5 && echo "MD5 一致"
+```
+
+**4) 四项全过才删 SandY 待看备份**：后台 `EXIT=0`、`diff` 为空、文件数一致、目标路径已打印核对。
 
 ```bash
 [ -n "$NAME" ] || exit 1
 ssh -o BatchMode=yes sandy-nas-fnos "ls -ld \"$SRC\""
 ssh -o BatchMode=yes sandy-nas-fnos "rm -rf \"$SRC\""
 ```
+
+md5 不一致或 `EXIT` 非 0 时，停在这一步：保留三份副本，报告差异，不重删也不边拷边删。
 
 ### 3. 删除阿里云盘副本
 
@@ -208,6 +287,7 @@ ssh -o BatchMode=yes sony-memini-fnos "rm -rf \"/vol1/1000/Backup/Film and TV (a
 - **秒传与速度**：云端没有自己的副本也可能秒传，以日志为准；未命中时受上行或接口限速影响，大文件可能耗时很长，不承诺历史实测速度。
 - **校验误差**：不用 `du -sb`，它包含跨文件系统不一致的目录大小；只统计普通文件。CIFS 拷贝用 `rsync -rlt --no-perms --no-owner --no-group`，不用 `-a`，不比较权限或属主。
 - **归档目标缺集**：TrueNAS 上某季少几集时，先分清「归档时漏拷」还是「源本身就缺」，不要默认归档出错。两侧各列一次同一集（`/vol2/1000/Downloads/<NAME>` 对 `/vol02/1000-0-8eb8a616/Film and TV/<NAME>`）：源有目标无 → `cp -p` 补拷后重跑校验；源也没有 → 是资源本身不完整，换源或交给用户决定，不要反复重拷同一份源。
+- **md5 不一致**：说明内容损坏或没拷全。保留全部副本，整目录重拷后重新比对；连续两次不一致就停手报告，不逐文件猜着补。
 - **待看文件莫名消失**：先查备份任务 `aDrive_to_fnOS` 是否在 `00:00–04:00` 跑过（对照 `/vol1` 可用空间跳变），记录时间点后报告，不要默默重下。
 - **磁盘不足**：先报告空间，让用户决定清理哪些副本；不静默删除，不清理做种源。
 - **TrueNAS SSH 不通**：文件操作从 SandY 飞牛走现有 CIFS 挂载，不尝试开启 SSH。
@@ -228,14 +308,15 @@ ssh -o BatchMode=yes sony-memini-fnos "rm -rf \"/vol1/1000/Backup/Film and TV (a
 |---|---|
 | 下载 | Transmission 任务 100%，汇报实际落地路径；原件与任务保留做种。 |
 | 转待看 | SandY 备份、云盘、租房本地三处的普通文件总字节与文件数一致；租房文件已进入待看目录，剩余空间 >100G。 |
-| 整理归档 | TrueNAS 目标校验一致，SandY 待看备份、云盘及租房副本均确认无残留；做种原件与任务保持原样。 |
+| 整理归档 | TrueNAS 目标与源的 md5 清单逐行一致、文件数一致，拷贝任务 `EXIT=0`；删除后 SandY 待看备份、云盘、租房副本均确认不存在；做种原件与任务保持原样。 |
 
 传输窗口检查（逐条确认）：
 
 - [ ] 传输前已判断是否跨 `00:00–04:00`；跨窗且躲不开时，已让用户确认关闭 `aDrive_to_fnOS`
 - [ ] 文件落地后（尤其跨过 `04:00` 后）已复查仍在、字节未变；若被清理已记录时间点并报告
+- [ ] 归档拷贝以后台任务执行并确认日志 `EXIT=0`；md5 清单 `diff` 为空后才删源，未边传边删
 
-本地与 CIFS 校验：先确认路径存在且可读，再统计**普通文件总字节和文件数**；命令失败或空输出不能作为一致的证据。云端通过 `aliyunpan` 核对全部文件，不使用挂载点。
+本地与 CIFS 校验：先确认路径存在且可读，再统计**普通文件总字节和文件数**作为快速预检；归档必须以 md5 清单逐行比对（见「后台任务与内容校验」）。命令失败或空输出不能作为一致的证据。云端通过 `aliyunpan` 核对全部文件，不使用挂载点。
 
 ```bash
 # 在执行端定义，供 SSH 查询 NAS 路径使用
