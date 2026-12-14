@@ -60,4 +60,4 @@ if [ -n "$PAGE_CONTENT" ]; then
   fi
   echo "Content added."
 fi
-echo "URL: $(echo "$create_resp" | jq -r '.url')
+echo "URL: $(echo "$create_resp" | jq -r '.url')"

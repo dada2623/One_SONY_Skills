@@ -16,23 +16,30 @@ tools_required:
 
 ## 脚本位置
 
-- 源仓库：`./notion-utils/scripts/`（仓库根目录下）
-- 安装后（DSH）：`${DSH_HOME:-$HOME/.dsh}/skills/notion-utils/scripts/`
-- 不要用 `~/.cc-switch/skills/notion-utils/`：那是另一份独立副本，改了不会回到本仓库
+- `SKILL_DIR` = **当前加载的 SKILL.md 所在目录**（由 Agent 按实际加载路径确定；不同 Agent 的安装路径可能不同，也不一定自动提供 `SKILL_DIR` 环境变量）。
+- 脚本位于 `$SKILL_DIR/scripts/`，不要假定 Agent 的当前工作目录是仓库根目录或 skill 目录。
+- 在不同环境中安装的同一 skill 可能是**符号链接**（指向本仓库，改动即时生效）或**复制**（更新仓库后需要重新同步才生效）；判断实际副本用 `readlink` / `ls -l` 查看，不要假定某一处是唯一安装位置。
 
-**一律用 `bash ./scripts/xxx.sh` 调用**：即使副本带可执行位，用 `bash` 调用也最稳；若遇到 `Permission denied`（某些安装副本权限为 `644`），先跑一次 `chmod +x scripts/*.sh` 再继续。
+**一律用 `bash "$SKILL_DIR/scripts/xxx.sh"` 调用**：不依赖脚本的可执行位，也不需要 `chmod +x`。
+
+确定 `SKILL_DIR` 的参考写法（在能拿到 SKILL.md 路径的 shell 中）：
+
+```bash
+# 例：Agent 知道当前加载的是 /path/to/notion-utils/SKILL.md
+SKILL_DIR="$(cd "$(dirname "/path/to/notion-utils/SKILL.md")" && pwd)"
+```
 
 ## 常用脚本列表
 
 | 脚本 | 功能 | 用法 |
 |------|------|------|
-| `common.sh` | API 辅助函数、 `source` 引入 |
-| `create-page.sh` | 创建页面 | `DATABASE_ID=xxx bash ./notion-utils/scripts/create-page.sh "标题" [内容]` |
-| `list-pages.sh` | 列出页面 | `DATABASE_ID=xxx bash ./notion-utils/scripts/list-pages.sh` |
-| `get-page.sh` | 获取页面详情 | `bash ./notion-utils/scripts/get-page.sh <page_id> [include_blocks]` |
-| `update-page.sh` | 更新页面属性 | `bash ./notion-utils/scripts/update-page.sh <page_id> '<json>' 或 <json 文件路径>` |
-| `delete-page.sh` | 归档页面 | `bash ./notion-utils/scripts/delete-page.sh <page_id>` |
-| `add-block.sh` | 添加内容块 | `bash ./notion-utils/scripts/add-block.sh <page_id> "内容"` |
+| `common.sh` | API 辅助函数 | 由其他脚本 `source "$SCRIPT_DIR/common.sh"` 引入，不单独调用 |
+| `create-page.sh` | 创建页面 | `DATABASE_ID=xxx bash "$SKILL_DIR/scripts/create-page.sh" "标题" [内容]` |
+| `list-pages.sh` | 列出页面 | `DATABASE_ID=xxx bash "$SKILL_DIR/scripts/list-pages.sh"` |
+| `get-page.sh` | 获取页面详情 | `bash "$SKILL_DIR/scripts/get-page.sh" <page_id> [include_blocks]` |
+| `update-page.sh` | 更新页面属性 | `bash "$SKILL_DIR/scripts/update-page.sh" <page_id> '<json>' 或 <json 文件路径>` |
+| `delete-page.sh` | 归档页面 | `bash "$SKILL_DIR/scripts/delete-page.sh" <page_id>` |
+| `add-block.sh` | 添加内容块 | `bash "$SKILL_DIR/scripts/add-block.sh" <page_id> "内容"` |
 
 ## 环境变量
 
@@ -45,7 +52,7 @@ tools_required:
 
 1. **更新前先 GET 页面属性确认字段类型**：`update-page.sh` 会自动 GET 页面拿到每个字段的 type 再构造 payload；手动构造 payload 时也必须先 GET，select/status 用 `{name}`，multi_select 用对象数组 `[{"name": "..."}]`
 2. **multi_select 直接传字符串数组**：调用 `update-page.sh` 时写 `{"观看方式": ["电视"]}` 即可，脚本会自动转换为 Notion 要求的 `[{"name": "电视"}]`；不要把字符串数组直接传给 Notion API。**multi_select 是整体覆盖**：传新数组会抹掉未列出的旧值，追加时先把原值读出来合并传入
-3. **复杂更新用 JSON 文件**：字段多或含特殊字符时，把 JSON 写入文件再传入 `./notion-utils/scripts/update-page.sh <page_id> /path/updates.json`，避免 shell 转义问题；也支持 `@/path/updates.json`
+3. **复杂更新用 JSON 文件**：字段多或含特殊字符时，把 JSON 写入文件再传入 `bash "$SKILL_DIR/scripts/update-page.sh" <page_id> /path/updates.json`，避免 shell 转义问题；也支持 `@/path/updates.json`
 4. **报错看 message**：API 400/422 时脚本会打印 `error.message`，据此定位（最常见原因是 multi_select payload 结构错误或字段类型不匹配）
 5. **只读/不存在的字段会被跳过并警告**：脚本输出 `Warning: skipped fields (missing from page or read-only): 字段名`，看到这条警告说明对应字段那次更新**没有生效**（字段名拼错或传了只读字段如 创建时间/上次编辑时间）
 6. **省略 key = 不修改，不是清空**：payload 里没出现的字段不会被改动；要清空字段需显式传空值
@@ -57,22 +64,22 @@ tools_required:
 
 ```bash
 # 列出 Wishlist 数据库的所有页面
-DATABASE_ID=c1b6e15bc8e5472897f80fa3b0a18a02 bash ./notion-utils/scripts/list-pages.sh
+DATABASE_ID=c1b6e15bc8e5472897f80fa3b0a18a02 bash "$SKILL_DIR/scripts/list-pages.sh"
 
 # 在影视记录数据库创建页面
-DATABASE_ID=8ad61aac3afd4101862e50986e36b9bc bash ./notion-utils/scripts/create-page.sh "test"
+DATABASE_ID=8ad61aac3afd4101862e50986e36b9bc bash "$SKILL_DIR/scripts/create-page.sh" "test"
 
 # 读取页面属性与内容（更新前建议先跑）
-bash ./notion-utils/scripts/get-page.sh <page_id>
+bash "$SKILL_DIR/scripts/get-page.sh" <page_id>
 
 # 更新页面状态（内联 JSON；multi_select 传字符串数组即可，脚本自动转换）
-bash ./notion-utils/scripts/update-page.sh <page_id> '{"状态":"已买","平台":["Switch","PC"]}'
+bash "$SKILL_DIR/scripts/update-page.sh" <page_id> '{"状态":"已买","平台":["Switch","PC"]}'
 
 # 更新页面（推荐：JSON 文件方式，避免 shell 转义问题）
 cat > /tmp/updates.json <<'EOF'
 {"状态":"已通关","个人评分":"⭐⭐⭐⭐","结束日期":"2026-08-06"}
 EOF
-bash ./notion-utils/scripts/update-page.sh <page_id> /tmp/updates.json
+bash "$SKILL_DIR/scripts/update-page.sh" <page_id> /tmp/updates.json
 ```
 
-**注意**: 路径基于仓库根目录（脚本已从 `skills/` 子目录上移到根目录）；DSH 安装副本位于 `${DSH_HOME:-$HOME/.dsh}/skills/notion-utils/`（软链到本仓库时即上述路径）。
+**注意**: 上述示例里的 `SKILL_DIR` 都需按当前加载的 SKILL.md 实际路径确定；脚本自身用 `BASH_SOURCE` 定位 `common.sh`，不依赖当前工作目录。

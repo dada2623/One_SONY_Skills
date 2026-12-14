@@ -103,8 +103,6 @@ Ensure Notion API key is saved to `~/.config/notion/api_key` (Windows: `%USERPRO
 ### 查重命令示例
 
 ```bash
-SCRIPT_DIR="${DSH_HOME:-$HOME/.dsh}/skills/notion-utils"
-cd "$SCRIPT_DIR"
 DB=8ad61aac3afd4101862e50986e36b9bc
 
 API_KEY=$(cat ~/.config/notion/api_key)
@@ -318,29 +316,35 @@ const updateData = {
 
 **两套工具各管一段**：豆瓣取数用 `douban`（`@marvae24/douban-cli`，见上文「取数方式」），Notion 写入用 `notion-utils` 脚本。`douban` 只读命令无需登录；`mark/rate/comment` 等写操作才需要 `douban login`（本 skill 用不到）。
 
-通用脚本位于 `notion-utils` skill。DSH 环境下目录为 `~/.dsh/skills/notion-utils/scripts/`（可用 `DSH_HOME` 覆盖根目录）；源仓库中为仓库根目录下 `notion-utils/scripts/`。
+通用脚本位于 `notion-utils` skill 的 `scripts/` 下。不要假定当前工作目录；按实际加载路径确定：
 
-**一律用 `bash ./scripts/xxx.sh` 调用**：即使副本带可执行位，用 `bash` 调用也最稳；若遇到 `Permission denied`（某些安装副本权限为 `644`），先跑一次 `chmod +x scripts/*.sh` 再继续。
+- `SKILL_DIR`：**本 skill** 的 SKILL.md 所在目录（由 Agent 按加载路径确定；不假定所有环境都会自动提供这个环境变量）
+- `NOTION_SKILL_DIR`：`notion-utils` skill 的 SKILL.md 所在目录，通常与本 skill 同级；不在同级时直接指定实际路径
 
 ```bash
-SCRIPT_DIR="${DSH_HOME:-$HOME/.dsh}/skills/notion-utils"
-cd "$SCRIPT_DIR"
+SKILL_DIR="<本 skill 的 SKILL.md 所在目录>"
+NOTION_SKILL_DIR="${NOTION_SKILL_DIR:-$(cd "$SKILL_DIR/../notion-utils" && pwd)}"
+```
+
+**一律用 `bash "$NOTION_SKILL_DIR/scripts/xxx.sh"` 调用**：不依赖脚本的可执行位，不需要 `chmod +x`。
+
+```bash
 DB=8ad61aac3afd4101862e50986e36b9bc
 
 # 列出影视记录数据库的所有页面
-DATABASE_ID=$DB bash ./scripts/list-pages.sh
+DATABASE_ID=$DB bash "$NOTION_SKILL_DIR/scripts/list-pages.sh"
 
 # 在影视记录数据库创建页面（两段式第一步：只写 title）
-DATABASE_ID=$DB bash ./scripts/create-page.sh "洛基 第一季 Loki Season 1"
+DATABASE_ID=$DB bash "$NOTION_SKILL_DIR/scripts/create-page.sh" "洛基 第一季 Loki Season 1"
 
 # 读取页面属性与内容
-bash ./scripts/get-page.sh <page_id>
+bash "$NOTION_SKILL_DIR/scripts/get-page.sh" <page_id>
 
 # 更新页面（推荐：JSON 文件方式，避免 shell 转义；multi_select 传字符串数组即可，脚本自动转换）
 cat > /tmp/updates.json <<'EOF'
 {"进行状态":"看过","观看方式":["显示器","电视"],"个人评分":"⭐⭐⭐⭐","观看次数":1,"结束日期":"2026-08-06"}
 EOF
-bash ./scripts/update-page.sh <page_id> /tmp/updates.json
+bash "$NOTION_SKILL_DIR/scripts/update-page.sh" <page_id> /tmp/updates.json
 ```
 
 **新建时的两段式**：`create-page.sh` 只写 title，其余字段（类别、状态、导演、类型、评分、观看方式、观看次数、结束日期）要紧接着跑一次 `update-page.sh` 补齐。

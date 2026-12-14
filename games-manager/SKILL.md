@@ -222,20 +222,30 @@ const updateData = {
 
 ## Scripts
 
-通用脚本位于 `notion-utils` skill，请使用以下方式调用：
+通用脚本位于 `notion-utils` skill 的 `scripts/` 下。不要假定当前工作目录；按实际加载路径确定：
+
+- `SKILL_DIR`：**本 skill** 的 SKILL.md 所在目录（由 Agent 按加载路径确定；不假定所有环境都会自动提供这个环境变量）
+- `NOTION_SKILL_DIR`：`notion-utils` skill 的 SKILL.md 所在目录，通常与本 skill 同级；不在同级时直接指定实际路径
+
+```bash
+SKILL_DIR="<本 skill 的 SKILL.md 所在目录>"
+NOTION_SKILL_DIR="${NOTION_SKILL_DIR:-$(cd "$SKILL_DIR/../notion-utils" && pwd)}"
+```
+
+**一律用 `bash "$NOTION_SKILL_DIR/scripts/xxx.sh"` 调用**：不依赖脚本的可执行位，不需要 `chmod +x`。
 
 ```bash
 # 列出游戏记录数据库的所有页面
-DATABASE_ID=941594b6504d45549070c02dd16da5c1 ./notion-utils/scripts/list-pages.sh
+DATABASE_ID=941594b6504d45549070c02dd16da5c1 bash "$NOTION_SKILL_DIR/scripts/list-pages.sh"
 
 # 在游戏记录数据库创建页面
-DATABASE_ID=941594b6504d45549070c02dd16da5c1 ./notion-utils/scripts/create-page.sh "塞尔达传说：王国之泪"
+DATABASE_ID=941594b6504d45549070c02dd16da5c1 bash "$NOTION_SKILL_DIR/scripts/create-page.sh" "塞尔达传说：王国之泪"
 
 # 读取页面属性与内容（更新前建议先跑）
-./notion-utils/scripts/get-page.sh <page_id>
+bash "$NOTION_SKILL_DIR/scripts/get-page.sh" <page_id>
 
 # 更新页面状态（multi_select 字段如 平台/类型 直接传字符串数组即可，脚本自动转换）
-./notion-utils/scripts/update-page.sh <page_id> '{"状态":"已通关","平台":["Switch"]}'
+bash "$NOTION_SKILL_DIR/scripts/update-page.sh" <page_id> '{"状态":"已通关","平台":["Switch"]}'
 ```
 
-**注意**: 路径基于仓库根目录（脚本已从 `skills/` 子目录上移）；复杂更新建议把 JSON 写入文件再传入，避免转义问题。
+**注意**: 复杂更新建议把 JSON 写入文件再传入，避免转义问题。
