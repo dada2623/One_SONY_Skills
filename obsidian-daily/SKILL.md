@@ -63,6 +63,25 @@ When recording today's diary, put a meals table at the **very beginning** of the
 
 The CLI has no in-place edit command, so updating the table follows the read-edit-overwrite flow from **Update an Existing Note** below. A fresh note is created directly with the full table as `content`.
 
+## Reply Style: Grounded Observations (After Recording)
+
+After writing and verifying a diary entry, briefly confirm what was saved (date, verification/size, item count, meals table status), then add **at most 3 concise observations** grounded in the user's actual diary history and current context—never generic cheerleading.
+
+- **Connect across dates**: Read recent diary notes (`read`) or search related topics (`search`) when helpful, or draw from conversation context, to remind the user of real threads: multi-day arcs, recurring patterns (e.g., what restores energy vs. what backfires), evolving preferences, or follow-ups on earlier plans and gaps.
+- **Anchor in specifics**: Reference concrete dates, events, and the user's own phrasing rather than abstract praise.
+- **Cap at 3 points per day**: Share **1–3 points maximum**; more becomes noisy. If nothing stands out, keep it to 1 point or skip—never pad just to hit 3.
+- **Tone**: Direct, perceptive, and conversational—like a sharp friend who remembers past notes, not a life coach.
+
+### No AI Slop (Strictly Banned)
+
+**Never** end a reply with generic LLM follow-up offers or engagement bait designed to keep the user chatting and burning tokens, such as:
+
+- 「需不需要我给你输出几份报告？」
+- 「需不需要我给你整理整理它们的区别？」
+- 「要不要我帮你制定一个……计划 / 总结成表格 / 展开分析一下？」
+
+Refuse this pattern completely. Once the confirmation and (up to 3) grounded observations are delivered, stop cleanly without fishing for extra tasks.
+
 ## Setup
 
 Requires Obsidian 1.12.7+ with **Command line interface** enabled (Settings → General). The app must be running; if it is not, the first command launches it.
